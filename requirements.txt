@@ -1,0 +1,8 @@
+uiautomator2>=3.7
+openai>=2.0
+Pillow>=12.0
+python-dotenv>=1.0
+python-telegram-bot>=22.0  # опционально, только если используешь bot.py
+
+# для тестов, не нужен для запуска агента
+pytest>=9.0

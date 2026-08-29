@@ -1,0 +1,10 @@
+.env
+*.env
+debug_dumps/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.vscode/
+.idea/
+*.log
