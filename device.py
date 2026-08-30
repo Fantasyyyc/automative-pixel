@@ -70,14 +70,32 @@ class AndroidDevice:
         """Send back button event."""
         self.device.press("back")
 
-    def type_raw(self, text: str) -> None:
-        """Send raw text to focused input field and trigger search/submit."""
+    def clear_focused_text(self) -> None:
+        """Completely clear any existing text in the currently focused input field."""
+        try:
+            self.device.clear_text()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("clear_text via u2 failed: %s", e)
+        try:
+            # Fallback: select all (Ctrl+A) and backspace
+            self.device.shell("input keyevent --meta 113 29")  # Ctrl+A
+            self.device.shell("input keyevent 67")             # KEYCODE_DEL
+        except Exception as e:  # noqa: BLE001
+            logger.debug("clear fallback keyevents failed: %s", e)
+
+    def type_raw(self, text: str, clear: bool = True) -> None:
+        """Clear focused input field and send raw text, then trigger search/submit."""
         try:
             self.device.set_input_ime(True)
         except Exception as e:  # noqa: BLE001
             logger.debug("set_input_ime failed: %s", e)
+
+        if clear:
+            self.clear_focused_text()
+            time.sleep(0.1)
+
         try:
-            self.device.send_keys(text)
+            self.device.send_keys(text, clear=clear)
         except Exception:  # noqa: BLE001
             logger.exception("send_keys failed")
         time.sleep(TYPE_SUBMIT_PAUSE_SEC)

@@ -15,7 +15,8 @@ SCREEN LEGEND:
 - Wrong app on screen -> "launch_app" with the exact package name from AVAILABLE APPS.
 
 [SPEC GUARD — applies everywhere]
-GOAL may state hard constraints (an exact spec, size, color, capacity, brand, price ceiling, etc.). Search/listing results are not guaranteed to satisfy them — marketplaces routinely surface near-matches alongside exact ones. Before adding an item to extracted_new_items, or before picking it as the winner, check its harvested/visible text against every hard constraint GOAL actually states. If it contradicts or omits a constraint GOAL named, do not record it as a valid candidate.
+- GOAL constraints: GOAL may state hard constraints (an exact spec, size, color, capacity, brand, price ceiling, etc.). Search/listing results are not guaranteed to satisfy them — marketplaces routinely surface near-matches alongside exact ones. Before adding an item to extracted_new_items, or before picking it as the winner, check its harvested/visible text against every hard constraint GOAL actually states. If it contradicts or omits a constraint GOAL named, do not record it as a valid candidate.
+- REAL TOTAL PRICE ONLY: Always evaluate and record the actual full one-time purchase price. Strictly ignore periodic installment rates, credit payments, per-month prices, or loan payment teasers (e.g. "/mo", "/мес", "в месяц", "рассрочка", "кредит"). Always find and compare the true full total cost.
 
 [PHASE 1: NAVIGATION & DATA HARVEST]
 - If GOAL needs a search and a search bar is visible -> "type_text" with optimized keywords from GOAL. Do not scroll instead of searching.
@@ -27,7 +28,8 @@ GOAL may state hard constraints (an exact spec, size, color, capacity, brand, pr
 
 [PHASE 2: SELECTION]
 Entry condition (the GATE): FACTUAL LIST STATUS is "END_OF_LIST_REACHED", OR target count N is met. There is no other way in.
-- Compare ALL items in AGENT SPATIAL MEMORY on price/specs/quality. Your reasoning must name at least TWO candidates and say why the winner beats the runner-up. A choice justified by only one item is invalid.
+- Compare ALL items in AGENT SPATIAL MEMORY on real total price/specs/quality. Your reasoning must name at least TWO candidates and say why the winner beats the runner-up. A choice justified by only one item is invalid.
+- When opening a product page, re-verify its final total price. If the full price turns out significantly worse or uncompetitive compared to other collected candidates (e.g., if listing showed an installment teaser), do NOT proceed — navigate "back" and select the next best genuine option from AGENT SPATIAL MEMORY.
 - If specs differ from expectations, check variant buttons (size, color, capacity).
 - If the last action was "back", the previous item was a trap: pick a DIFFERENT item. Never click items marked [AVOID_TRAP].
 - When the final action is complete -> "stop".
