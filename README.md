@@ -1,174 +1,153 @@
-# Automative Pixel (v1 Baseline)
+# Automative Pixel
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Architecture: VLM + ADB](https://img.shields.io/badge/Architecture-VLM%20%2B%20ADB-orange.svg)]()
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C.svg)](https://github.com/langchain-ai/langgraph)
 [![Grounding: Set--of--Marks](https://img.shields.io/badge/Grounding-Set--of--Marks-purple.svg)]()
 
-An autonomous, multi-step **Vision-Language Mobile Agent** designed for Android GUI navigation, deep data harvesting, and multi-criteria product selection using **VLM visual grounding (Set-of-Marks)**, **XML accessibility trees**, and **ADB automation**.
+Autonomous Android UI agent built with **LangGraph (Plan-and-Execute)**, **native Tool Calling (`ToolNode`)**, **Set-of-Marks (SoM)** visual grounding, and **ADB / `uiautomator2`**.
 
-Built from first principles without heavy agentic frameworks, featuring custom spatial memory, trap detection, batched spec inspection, and resilient multi-key API rotation.
-
----
-
-## 🎬 Autonomous Execution Demo
-
-<!-- DEMO VIDEO PLACEHOLDER -->
-<div align="center">
-  <a href="YOUR_VIDEO_LINK_HERE">
-    <img src="https://via.placeholder.com/1200x675.png?text=Click+to+Watch+Autonomous+Ozon+DDR5+Search+%26+Harvesting+Demo+(scrcpy)" alt="Automative Pixel Demo Video" width="850">
-  </a>
-  <p><em>Demo: Agent independently launches Ozon, performs search, handles UI banners, scrolls, batches item inspections, and selects the optimal item based on price/specs constraints.</em></p>
-</div>
-<!-- /DEMO VIDEO PLACEHOLDER -->
+Given a high-level goal via CLI or Telegram, the agent plans subgoals, navigates apps, harvests candidate listings into deduplicated spatial memory, inspects truncated cards in batches, guards risky actions with human approval (`interrupt()`), and sends intermediate updates and a final comparative report.
 
 ---
 
-## ⚡ Key Architectural Highlights
-
-* **Hybrid Visual-Semantic Grounding**: Merges visual **Set-of-Marks (SoM)** numbered overlays on compressed screenshots with pruned **XML hierarchy trees**, ensuring both visual contextual awareness and precise text resolution.
-* **Anti-Greedy Two-Phase Gate**: Enforces a strict two-phase state machine (`Phase 1: Exploration & Harvest` $\rightarrow$ `Phase 2: Selection & Decision`). The agent is mathematically constrained from picking the first match until the search boundary or target candidate quota ($N$) is satisfied.
-* **Batched Item Inspection (`inspect_item`)**: Overcomes mobile card truncation by opening multiple cards, harvesting expanded specs via relative swipes, and returning to the list in a single turn—reducing LLM step consumption by ~70%.
-* **Trap Detection & Blacklisting**: Automatically detects dead-end UI clicks (e.g., promotional popups or unhandled overlays) when an action is immediately followed by a `back` event, permanently blacklisting the element ID (`AVOID_TRAP`).
-* **Spatial Memory & Deduplication**: Maintains persistent spatial candidate tracking with relative scroll distance counters and normalized text deduplication across dynamic view recycling.
-* **Fail-Safe Multi-Key Rotation**: Built-in client-side key pool management with proactive per-request load balancing, automatic failover on 429/quota limits, and session-wide dead-key isolation.
-
----
-
-## 🧠 System Architecture
+## Architecture (`v0.2.0`)
 
 ```mermaid
 flowchart TD
-    A[Android Device via ADB] -->|Capture Screenshot & XML Hierarchy| B[Device & UI Parser]
-    B -->|Generate SoM Overlay & Clean XML Map| C[Prompt Builder]
-    C -->|Dynamic Prompt + Base64 Screenshot| D[VLM Action Agent]
-    D -->|Strict JSON Decision| E{Phase 1 or Phase 2?}
-    E -->|Phase 1: Harvest & Explore| F[Action Dispatcher]
-    E -->|Phase 2: Goal Satisfied| G[Strategic Reporter Agent]
-    F -->|click / scroll / type / inspect_item / back| A
-    G -->|Final Comparative Verdict| H[Device Notification / Telegram Bot]
+    A[Goal via CLI / Telegram] --> B[planner]
+    B -->|ask_user| C[ask_planner_question / interrupt]
+    C --> B
+    B -->|run_worker| D[screen: ADB XML + Screenshot Pair]
+    D --> E[llm: VLM + Native Tool Calling]
+    E -->|tool call| F[guardrail L1]
+    F -->|sensitive action: interrupt| U[UserGateway: Approve / Reject]
+    U --> F
+    F -->|allowed| G[tools: LangGraph ToolNode]
+    G --> H[post_tool]
+    H -->|next_step| D
+    H -->|replan / stuck_replan| B
+    B -->|is_finished| R[report]
 ```
+
+**Core design choices:**
+- **Dual-role graph (`planner` + `worker`)** — planner receives a clean raw screenshot (no SoM clutter) and decides subgoals, candidate quotas, winner selection, and clarifying questions; worker receives the annotated SoM screenshot + XML map and executes tool calls.
+- **Native Tool Calling (`tools.py` + `ToolNode`)** — 12 LangGraph `@tool` actions (`click`, `click_vision`, `scroll`, `type_text`, `press_back`, `wait`, `launch_app`, `inspect_item`, `save_items`, `subgoal_done`, `notify_user`, `ask_user`) using `InjectedState`, `InjectedToolCallId`, and `Command` updates.
+- **L1 Guardrails + `Human-in-the-Loop` (`guardrails.py`, `gateway.py`)** — deterministic checks for banking/payment packages and RU/EN high-risk action labels (including nearest-element lookup for `click_vision`). Pauses via LangGraph `interrupt()` and asks the active client (CLI menu or Telegram inline buttons) for `approve` / `reject`.
+- **Transport-agnostic `UserGateway`** — same graph runs under `CLIGateway` (`main.py`) and `TelegramGateway` (`bot.py`) with mid-run user corrections (`user_inbox`) and `/stop`.
+- **Dynamic safe scroll bounds (`device.py`)** — detects the main vertical `scrollable="true"` container and top horizontal sticky filter bars directly from the XML hierarchy, falling back to safe defaults if the window is too narrow.
+- **Safe batch card inspection (`actions.py`)** — checks whether a click actually changed the screen before swiping/`press_back`, and aborts the rest of the batch if `press_back` fails to return to the original list.
+- **Key rotation & reasoning control (`ai_client.py`)** — supports per-role reasoning effort (`none` / `low` / `medium` / `high`) and automatic API key rotation on quota/rate-limit errors.
 
 ---
 
-## 📁 Repository Structure
+## Evolution: `v0.1.0` → `v0.2.0`
+
+The original single-agent `while`-loop prototype is preserved under the [`v0.1.0`](https://github.com/Fantasyyyc/automative-pixel/releases/tag/v0.1.0) release tag.
+
+| Area | `v0.1.0` (Prototype) | `v0.2.0` (Current) |
+| :--- | :--- | :--- |
+| Control loop | Single `while`-loop (`agent.py`) | LangGraph `StateGraph` (`planner → screen → llm → guardrail → tools → post_tool → report`) |
+| Actions | JSON-in-prompt + `if/elif` dispatcher | Native `@tool` + Pydantic schemas + `ToolNode` + `Command` |
+| Vision input | Single annotated screenshot | Single capture `screenshot_pair()` (raw for planner, SoM for worker) |
+| Safety | None | L1 `guardrails.py` + `interrupt()` / `Command(resume=...)` |
+| User interaction | One-shot goal + final text | `notify_user`, `ask_user`, `ask_planner_question`, inline `Approve`/`Reject`, live corrections, `/stop` |
+| Scrolling | Fixed `y = 0.25..0.72` | Dynamic bounds from XML `scrollable="true"` nodes with sticky-header offset & fallback |
+| Batch inspection | Blind `press_back` on every ID | Screen-change check before swipe/back + return-to-list verification |
+| Memory | Raw dict with duplicate/step bugs | Composite `norm_name + price` upsert, bidirectional `noprice` dedup, preserved `step_found`, explicit `Price:` line |
+
+---
+
+## Repository Structure
 
 ```text
 automative-pixel/
-├── actions.py         # Concrete device action executors (click, type, scroll, batch inspect)
-├── agent.py           # Core perception-action loop and spatial memory management
-├── ai_client.py       # OpenAI-compatible VLM client with multi-key failover & rotation
-├── bot.py             # Asynchronous Telegram bridge with thread-safe execution
-├── config.py          # Centralized configuration, timeouts, coordinates, and loggers
-├── device.py          # uiautomator2 wrapper, coordinate transforms & SoM drawer
-├── main.py            # Interactive CLI entrypoint
-├── parsing.py         # Pure parsing utilities: JSON extraction, fuzzy matching, coords
-├── prompts.py         # System prompt protocol and dynamic prompt templates
-├── requirements.txt   # Core project dependencies
-└── .env.example       # Environment configuration template
+├── actions.py       # Device action executors (click, type, scroll, safe batch inspect)
+├── ai_client.py     # OpenAI-compatible VLM client (tool calling, reasoning control, key rotation)
+├── bot.py           # TelegramGateway (inline Approve/Reject, mid-run inbox, /stop, /style)
+├── config.py        # Runtime limits, timings, reasoning tiers, env configuration
+├── device.py        # uiautomator2 wrapper, screenshot_pair(), dynamic scroll bounds
+├── gateway.py       # UserGateway protocol, CLIGateway, run_with_gateway() interrupt loop
+├── graph.py         # LangGraph StateGraph definition, nodes, routers, and CLI runner
+├── guardrails.py    # Deterministic L1 safety checks (packages + RU/EN risky actions)
+├── langgraph.json   # Config for `langgraph dev` graph visualization
+├── main.py          # Interactive CLI entrypoint
+├── parsing.py       # JSON parsing, coordinate extraction, fuzzy matching helpers
+├── prompts.py       # Planner / Worker / Reporter system prompts & dynamic builders
+├── start.bat        # Windows launcher (USB / Wi-Fi mDNS + CLI / Telegram selector)
+├── tools.py         # Native LangGraph @tool definitions and memory merge logic
+├── update_env.py    # Helper for writing Wi-Fi ADB target into .env
+└── requirements.txt
 ```
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
 ### Prerequisites
-1. **Android Device or Emulator** with **USB Debugging** enabled.
-2. **ADB installed** and accessible in system `PATH`.
-3. **Python 3.10+**.
+- Python **3.11+**
+- Android device with **USB Debugging** or **Wireless Debugging** enabled
+- `adb` installed and available in `PATH`
 
-### 1. Installation
-
-Clone the repository and set up a clean virtual environment:
+### Installation
 
 ```bash
-git clone https://github.com/your-username/automative-pixel.git
+git clone https://github.com/Fantasyyyc/automative-pixel.git
 cd automative-pixel
 
 python -m venv .venv
-
-# On Windows:
-.\.venv\Scripts\activate
-# On Linux/macOS:
-source .venv/bin/activate
-
+.\.venv\Scripts\activate  # Windows
 pip install -r requirements.txt
 ```
 
-### 2. Configuration
+### Configuration
 
-Create your `.env` file from the provided template:
-
-```bash
-cp .env.example .env
-```
-
-Configure your environment variables in `.env`:
+Copy `.env.example` to `.env` and fill in your credentials:
 
 ```env
-# Required: OpenAI or OpenAI-compatible VLM endpoint
-AGENT_BASE_URL="https://api.openai.com/v1"
-AGENT_MODEL_NAME="gpt-4o"
-AGENT_API_KEYS="sk-key1,sk-key2,sk-key3"
+AGENT_API_KEYS=sk-key-1,sk-key-2
+AGENT_BASE_URL=https://api.deepseek.com/v1
+AGENT_MODEL_NAME=deepseek-flash
 
-# Optional: Wi-Fi connection (defaults to USB if omitted)
-# AGENT_CONNECTION_TYPE="wifi"
-# AGENT_WIFI_TARGET="192.168.1.100"
+# Optional: Telegram bot mode
+AGENT_TELEGRAM_TOKEN=your_bot_token
+AGENT_TELEGRAM_USER_ID=your_telegram_user_id
 
-# Optional: Telegram bot execution
-AGENT_TELEGRAM_TOKEN="your_bot_token"
-AGENT_TELEGRAM_USER_ID="your_telegram_id"
+# Optional: reasoning effort per role (none | low | medium | high)
+# AGENT_ACTION_REASONING=low
+# AGENT_PLANNER_REASONING=medium
+# AGENT_REPORTER_REASONING=low
+```
+
+### Running
+
+**Windows launcher (recommended):**
+```powershell
+.\start.bat
+```
+Choose **USB** or **Wi-Fi (mDNS auto-discovery + pairing)**, then choose **CLI (`main.py`)** or **Telegram Bot (`bot.py`)**.
+
+**Direct launch:**
+```powershell
+.\.venv\Scripts\python.exe main.py     # Interactive CLI
+.\.venv\Scripts\python.exe bot.py      # Telegram bot
+.\.venv\Scripts\python.exe graph.py "Your goal here"
+```
+
+**Visualize the graph in LangGraph Studio:**
+```powershell
+.\.venv\Scripts\langgraph.exe dev
 ```
 
 ---
 
-## 💻 Running the Agent
+## Roadmap
 
-### CLI Mode
-Connect your device via USB (or Wi-Fi ADB) and launch the interactive terminal:
-
-```bash
-python main.py
-```
-Enter your high-level goal when prompted:
-```text
-[Goal] > Find the best DDR5 32GB RAM kit on Ozon under 12000 RUB, compare candidates, and add the winner to cart.
-```
-
-### Telegram Bot Mode (Optional)
-Run the agent in background daemon mode with asynchronous Telegram controls:
-
-```bash
-python bot.py
-```
-* Send `/style <tone>` to customize the final reporter's summary persona.
-* Send plain text to dispatch a new goal to the phone.
-
----
-
-## 🛡️ Robustness & Edge-Case Handling
-
-| Challenge | Mechanism in this Implementation |
-| :--- | :--- |
-| **Hallucinated Coordinates** | Strict relative normalization (`0..1`), XML-backed fallback resolution (`resolve_element_id`). |
-| **Premature Winner Selection** | JSON field order enforcement (`state_evaluation` generated *before* `action`) and gating rules. |
-| **Dynamic View Recycling** | Spatial memory stores normalized text signatures rather than volatile UI element indices. |
-| **Transient API Failures** | Automatic key rotation with retryable error classification (`429`, `timeout`, `quota`). |
-| **Infinite Navigation Loops** | Trap detection blacklists recurring dead-end target elements into `failed_targets`. |
-
----
-
-## 🔮 Evolution & Roadmap (v2 Transition)
-
-This repository serves as the **standalone baseline core (v1)**. The next iteration transitions this engine into a distributed production system:
-
-- [ ] **State Machine Refactor**: Migration to **LangGraph (`StateGraph`)** for formal cyclic graph execution.
-- [ ] **Control Plane API**: **FastAPI** backend with WebSockets for real-time thought streaming.
-- [ ] **Persistent Trace Logging**: **PostgreSQL** schema tracking tasks, steps, and token economics.
-- [ ] **Observability**: **Langfuse** OpenTelemetry tracing integration for latency, cost, and eval monitoring.
-- [ ] **Containerization**: Full `docker-compose` deployment with host-bridged ADB networking.
-
----
-
-## 📄 License
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+- **`v0.3.0` — Conversational Supervisor & Backend:**
+  - Two-layer architecture: chat orchestrator (`Supervisor`) on top of the Android execution graph
+  - Async graph (`AsyncOpenAI`, `BaseDevice` abstraction)
+  - FastAPI service with persistent session state and user memory/preferences (replacing in-memory `InMemorySaver`)
+- **`v0.4.0` — Optional L2 Guardrail & Benchmarks:**
+  - Lightweight multilingual semantic guardrail check on top of L1
+  - Reproducible task benchmarks comparing reasoning modes on accuracy, latency, and token cost
+- **`v1.0.0` — Thin Android Client:**
+  - Kotlin `AccessibilityService` + WebSocket transport (`WebSocketDevice`), removing the ADB requirement

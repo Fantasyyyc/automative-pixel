@@ -21,6 +21,7 @@ API_KEYS: list[str] = [
 
 # Execution limits & timing delays
 MAX_STEPS = 55
+MAX_PLANNER_QUESTIONS = int(os.environ.get("AGENT_MAX_PLANNER_QUESTIONS", "3"))
 INSPECT_ITEM_WAIT_SEC = 0.5       # Delay after clicking item before XML inspection
 LAUNCH_APP_WAIT_SEC = 0.7         # Cold start settle delay for apps
 INSPECT_SWIPE_AMOUNT_REL = 0.70   # Relative swipe distance to reveal product details
@@ -35,17 +36,24 @@ SCREENSHOT_MAX_SIDE = 1024
 SCREENSHOT_JPEG_QUALITY = 65
 MARK_FONT_SIZE = 18
 MIN_ELEMENT_REL_SIZE = 0.003
-SCROLL_TOP_REL = 0.25
-SCROLL_BOTTOM_REL = 0.85
-SCROLL_DURATION_SEC = 0.2
-SCROLL_PAUSE_SEC = 0.2
-TYPE_FOCUS_PAUSE_SEC = 0.4
+SCROLL_TOP_REL = 0.35
+SCROLL_BOTTOM_REL = 0.78
+SCROLL_DURATION_SEC = 0.25
+SCROLL_PAUSE_SEC = 0.15
+TYPE_FOCUS_PAUSE_SEC = 0.15
 TYPE_SUBMIT_PAUSE_SEC = 0.2
 
 # Model inference parameters
 ACTION_TEMPERATURE = 0.0
+PLANNER_TEMPERATURE = 0.2
 REPORTER_TEMPERATURE = 0.5
-AI_MAX_TOKENS = 1000
+AI_MAX_TOKENS = 2500
+PLANNER_MAX_TOKENS = 4000
+# Reasoning control for Chat Completions (e.g. deepseek-flash):
+# "none" (thinking disabled), "low", "medium", "high", "max", or "" (provider default)
+ACTION_REASONING_EFFORT = os.environ.get("AGENT_ACTION_REASONING", "low")
+PLANNER_REASONING_EFFORT = os.environ.get("AGENT_PLANNER_REASONING", "medium")
+REPORTER_REASONING_EFFORT = os.environ.get("AGENT_REPORTER_REASONING", "medium")
 
 # Error classification markers
 RETRYABLE_ERROR_MARKERS = ("401", "403", "429", "limit", "quota", "timed out", "unauthorized")
@@ -57,7 +65,7 @@ TELEGRAM_ALLOWED_USER_ID = int(os.environ.get("AGENT_TELEGRAM_USER_ID", "0"))
 
 # Logger configuration
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
-logger = logging.getLogger("AnarchyCore")
+logger = logging.getLogger("AutomativePixel")
 
 # Suppress verbose transport-level HTTP request logs
 logging.getLogger("httpx").setLevel(logging.WARNING)

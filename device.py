@@ -39,6 +39,7 @@ class AndroidDevice:
         self.device = device
         self.sw = sw
         self.sh = sh
+        self._scroll_bounds: tuple[float, float] = (SCROLL_TOP_REL, SCROLL_BOTTOM_REL)
 
     def click_rel(self, x_rel: float, y_rel: float) -> None:
         """Click on screen using relative coordinates (0..1)."""
@@ -55,14 +56,56 @@ class AndroidDevice:
         """Perform relative swipe gesture between two points."""
         self.device.swipe(x1 * self.sw, y1 * self.sh, x2 * self.sw, y2 * self.sh, duration)
 
+    def _compute_scroll_bounds(self, root: ET.Element) -> tuple[float, float]:
+        """Compute safe vertical swipe (y_top, y_bottom) from scrollable XML nodes."""
+        sticky_top_y2 = 0.0
+        vertical_candidates: list[tuple[int, float, float, float]] = []
+
+        for el in root.iter():
+            if el.attrib.get("scrollable") != "true":
+                continue
+            bounds = el.attrib.get("bounds", "")
+            coords = re.findall(r"\d+", bounds)
+            if len(coords) != 4:
+                continue
+            x1, y1, x2, y2 = map(int, coords)
+            w_rel = (x2 - x1) / self.sw
+            h_rel = (y2 - y1) / self.sh
+            y1_rel = y1 / self.sh
+            y2_rel = y2 / self.sh
+
+            # Wide horizontal strip near top (filter/chip bars that sit over feeds)
+            if w_rel >= 0.70 and h_rel <= 0.14 and y2_rel <= 0.38:
+                sticky_top_y2 = max(sticky_top_y2, y2_rel)
+                continue
+
+            if w_rel >= 0.80 and h_rel >= 0.30:
+                cls = el.attrib.get("class", "").split(".")[-1]
+                # Prefer actual list/feed views over outer wrapper ScrollViews
+                priority = 1 if cls in ("RecyclerView", "ListView", "NestedScrollView") else 0
+                vertical_candidates.append((priority, h_rel, y1_rel, y2_rel))
+
+        if not vertical_candidates:
+            return SCROLL_TOP_REL, SCROLL_BOTTOM_REL
+
+        _, _, c_y1, c_y2 = max(vertical_candidates, key=lambda item: (item[0], item[1]))
+        y_top = round(max(c_y1 + 0.08, sticky_top_y2 + 0.05, 0.28), 3)
+        y_bottom = round(min(c_y2 - 0.12, 0.82), 3)
+
+        # Fallback if detected scrollable window is too narrow for a reliable swipe
+        if (y_bottom - y_top) < 0.25:
+            return SCROLL_TOP_REL, SCROLL_BOTTOM_REL
+        return y_top, y_bottom
+
     def scroll(self, direction: str, multiplier: int) -> None:
-        """Scroll vertically in the specified direction."""
+        """Scroll vertically in the specified direction using dynamic safe bounds."""
+        y_top, y_bottom = self._scroll_bounds
         multiplier = max(1, multiplier)
         for i in range(multiplier):
             if direction == "scroll_down":
-                self.swipe_rel(0.5, SCROLL_BOTTOM_REL, 0.5, SCROLL_TOP_REL, SCROLL_DURATION_SEC)
+                self.swipe_rel(0.5, y_bottom, 0.5, y_top, SCROLL_DURATION_SEC)
             else:
-                self.swipe_rel(0.5, SCROLL_TOP_REL, 0.5, SCROLL_BOTTOM_REL, SCROLL_DURATION_SEC)
+                self.swipe_rel(0.5, y_top, 0.5, y_bottom, SCROLL_DURATION_SEC)
             if i < multiplier - 1:
                 time.sleep(SCROLL_PAUSE_SEC)
 
@@ -137,16 +180,26 @@ class AndroidDevice:
         logger.info("Sending report to status bar...")
         try:
             self.device.shell(["cmd", "notification", "post", "-S", "bigtext",
-                                "-t", "Anarchy Core", "Report", text])
+                                "-t", "Automative Pixel", "Report", text])
         except Exception:  # noqa: BLE001
             logger.exception("Notification failed")
 
     def screenshot_with_marks(self, elements: list[dict[str, Any]]) -> str:
         """Capture screenshot with Set-of-Marks element IDs, returning base64 JPEG."""
+        _, b64_marked = self.screenshot_pair(elements)
+        return b64_marked
+
+    def screenshot_pair(self, elements: list[dict[str, Any]]) -> tuple[str, str]:
+        """Capture one screenshot and return (b64_raw, b64_marked) base64 JPEGs."""
         img = self.device.screenshot()
         w, h = img.size
         scale = SCREENSHOT_MAX_SIDE / max(w, h)
         img = img.resize((int(w * scale), int(h * scale)), Image.LANCZOS)
+
+        raw_buf = io.BytesIO()
+        img.save(raw_buf, format="JPEG", quality=SCREENSHOT_JPEG_QUALITY)
+        b64_raw = base64.b64encode(raw_buf.getvalue()).decode("utf-8")
+
         draw = ImageDraw.Draw(img)
         try:
             font = ImageFont.truetype("arial.ttf", MARK_FONT_SIZE)
@@ -162,12 +215,39 @@ class AndroidDevice:
             draw.rectangle([cx - 14, cy - 12, cx + 14, cy + 12], fill="green")
             draw.text((cx - 10, cy - 10), str(el["id"]), fill="white", font=font)
 
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=SCREENSHOT_JPEG_QUALITY)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
+        marked_buf = io.BytesIO()
+        img.save(marked_buf, format="JPEG", quality=SCREENSHOT_JPEG_QUALITY)
+        b64_marked = base64.b64encode(marked_buf.getvalue()).decode("utf-8")
+        return b64_raw, b64_marked
 
-    def inspect_card_text(self, debug_prefix: str | None = None) -> str:
-        """Extract full card text before and after scrolling to capture hidden specifications."""
+    def dump_screen_texts(self) -> set[str]:
+        """Return set of visible text/content-desc strings on the current screen."""
+        try:
+            xml_data = self.device.dump_hierarchy(compressed=True)
+            root = ET.fromstring(xml_data.encode("utf-8", errors="ignore"))
+        except (ET.ParseError, OSError, RuntimeError):
+            logger.exception("dump_screen_texts failed")
+            return set()
+
+        texts: set[str] = set()
+        for el in root.iter():
+            for attr in ("text", "content-desc"):
+                val = el.attrib.get(attr, "").strip()
+                if len(val) >= 2:
+                    texts.add(val)
+        return texts
+
+    def inspect_card_text(
+        self,
+        debug_prefix: str | None = None,
+        base_texts: set[str] | None = None,
+    ) -> tuple[str, bool]:
+        """Extract full card text before and after scrolling.
+
+        Returns (harvested_text, screen_changed). When ``base_texts`` is provided and
+        most of those texts are still on screen after clicking, skips swiping and
+        returns ``("", False)`` so the caller does not press back out of the list.
+        """
         before_chunks: list[str] = []
         after_chunks: list[str] = []
         seen: set[str] = set()
@@ -203,6 +283,16 @@ class AndroidDevice:
 
         _harvest(before_chunks, "before_swipe")
 
+        if base_texts:
+            before_set = set(before_chunks)
+            overlap = len(base_texts & before_set) / len(base_texts)
+            if overlap >= 0.70:
+                logger.warning(
+                    "inspect_card_text: screen did not change (overlap=%.2f) — skipping swipe & back",
+                    overlap,
+                )
+                return "", False
+
         start_y = 0.65
         end_y = 0.15
         self.swipe_rel(0.5, start_y, 0.5, end_y, SCROLL_DURATION_SEC)
@@ -212,7 +302,7 @@ class AndroidDevice:
 
         # Prioritize post-swipe content over initial view
         combined = " | ".join(after_chunks + before_chunks)
-        return combined[:INSPECT_TEXT_MAX_LEN]
+        return combined[:INSPECT_TEXT_MAX_LEN], True
 
     def dump_ui(
         self, failed_targets: set[str],
@@ -225,7 +315,10 @@ class AndroidDevice:
             logger.exception("XML DUMP FATAL")
             return "Unknown", [], {}
 
-        packages = [el.attrib.get("package") for el in root.iter() if el.attrib.get("package")]
+        self._scroll_bounds = self._compute_scroll_bounds(root)
+        all_packages = [el.attrib.get("package") for el in root.iter() if el.attrib.get("package")]
+        app_packages = [p for p in all_packages if p not in ("com.android.systemui", "android")]
+        packages = app_packages if app_packages else all_packages
         app = Counter(packages).most_common(1)[0][0] if packages else "Unknown"
         elements: list[dict[str, Any]] = []
         el_map: dict[int, dict[str, Any]] = {}
@@ -274,15 +367,54 @@ class AndroidDevice:
 
 
 def initialize_system() -> AndroidDevice:
-    """Connect to Android device, wake screen, and initialize device wrapper."""
-    logger.info("BOOTING ANARCHY CORE...")
+    """Connect to Android device via USB or Wi-Fi ADB based on CONNECTION_TYPE."""
+    import subprocess
+
+    logger.info("Initializing Automative Pixel...")
+
+    if CONNECTION_TYPE.strip().lower() == "usb":
+        logger.info("Connecting to Android device over USB...")
+        try:
+            out = subprocess.check_output(["adb", "devices"], text=True, timeout=15)
+            usb_serials = [
+                line.split()[0]
+                for line in out.splitlines()[1:]
+                if "\tdevice" in line and ":" not in line.split()[0]
+            ]
+            serial = usb_serials[0] if usb_serials else None
+            device = u2.connect(serial) if serial else u2.connect()
+            device.window_size()
+            logger.info("Connected via USB successfully (%s).", serial or "default")
+        except Exception as e:  # noqa: BLE001
+            logger.critical("ADB USB FATAL ERROR: Cannot connect over USB. Error: %s", e)
+            sys.exit(1)
+    else:
+        target = WIFI_TARGET if ":" in WIFI_TARGET else f"{WIFI_TARGET}:5555"
+        logger.info("Connecting to Android device at %s ...", target)
+
+        # adb connect uses /root/.android/adbkey (mounted from Windows) — phone already trusts this key
+        subprocess.run(["adb", "connect", target], capture_output=True, timeout=5)
+
+        try:
+            device = u2.connect(target)
+            device.window_size()
+            logger.info("Connected to %s successfully.", target)
+        except Exception as e:  # noqa: BLE001
+            logger.critical(
+                "ADB FATAL ERROR: Cannot connect to %s. "
+                "Run start.bat to rediscover device. Error: %s",
+                target, e,
+            )
+            sys.exit(1)
+
     try:
-        device = u2.connect() if CONNECTION_TYPE == "usb" else u2.connect(WIFI_TARGET)
         device.shell("input keyevent 224")  # KEYCODE_WAKEUP
         sw, sh = device.window_size()
         device.settings["wait_timeout"] = DEVICE_WAIT_TIMEOUT
         logger.info("CORE ONLINE. Screen: %dx%d", sw, sh)
         return AndroidDevice(device, sw, sh)
-    except Exception as e:  # noqa: BLE001 - connection failure is fatal during boot
-        logger.critical("ADB FATAL ERROR: %s", e, exc_info=True)
+    except Exception as e:  # noqa: BLE001
+        logger.critical("ADB initialization failed after connection: %s", e, exc_info=True)
         sys.exit(1)
+
+

@@ -101,9 +101,15 @@ def do_inspect_item(
         el["id"]: clean_text_for_match(f"{el.get('text', '')} {el.get('desc', '')}")
         for el in elements
     }
+    base_texts: set[str] = set()
+    for el in elements:
+        for attr in ("text", "desc"):
+            val = str(el.get(attr, "")).strip()
+            if len(val) >= 2:
+                base_texts.add(val)
 
     chunks: list[str] = []
-    for tid in tids:
+    for idx, tid in enumerate(tids):
         # Skip inspection if item text matches an already collected candidate
         el_norm = text_by_id.get(tid, "")
         if len(el_norm) >= 12 and any(el_norm in k or k in el_norm for k in known_norm_names):
@@ -116,12 +122,36 @@ def do_inspect_item(
             continue
 
         time.sleep(INSPECT_ITEM_WAIT_SEC)
-        harvested = android.inspect_card_text(debug_prefix=f"step_{step}_inspect_id{tid}")
+        harvested, screen_changed = android.inspect_card_text(
+            debug_prefix=f"step_{step}_inspect_id{tid}",
+            base_texts=base_texts,
+        )
+        if not screen_changed:
+            logger.warning("inspect_item: id=%d did not open a card (screen unchanged) — skipping back", tid)
+            chunks.append(f"[ID {tid}] SKIPPED — click did not open a product card (wrong/non-card ID).")
+            continue
+
         android.press_back()
 
         if harvested:
             chunks.append(f"[ID {tid}] {harvested}")
         else:
             logger.warning("inspect_item: id=%d — failed to harvest card text", tid)
+
+        # Before clicking the next ID in the batch, verify press_back actually returned to the list
+        if idx < len(tids) - 1 and base_texts:
+            after_back = android.dump_screen_texts()
+            back_overlap = len(base_texts & after_back) / len(base_texts) if after_back else 0.0
+            if back_overlap < 0.50:
+                logger.warning(
+                    "inspect_item: did not return to list screen after id=%d (overlap=%.2f) — aborting remaining batch",
+                    tid,
+                    back_overlap,
+                )
+                chunks.append(
+                    f"[BATCH ABORTED after ID {tid}] Screen did not return to the original list; "
+                    "stopped inspecting remaining IDs to avoid clicking on the wrong screen."
+                )
+                break
 
     return "\n".join(chunks)
