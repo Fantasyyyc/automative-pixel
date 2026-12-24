@@ -12,6 +12,13 @@ Given a high-level goal via CLI or Telegram, the agent plans subgoals, navigates
 
 ---
 
+## Demo (`v0.2.0`)
+
+<!-- DROP DEMO VIDEO HERE (automative_pixel_demo_2x.mp4) -->
+_Side-by-side recording (2x speed, live Android device via `scrcpy` + Telegram/logs): the agent receives an underspecified goal, pauses via `interrupt()` to ask a clarifying question, searches Ozon, inspects candidate cards in batches, compares options by price/performance (`₽/MHz`), scrolls back to the winner, adds it to the cart, and sends a comparative report._
+
+---
+
 ## Architecture (`v0.2.0`)
 
 ```mermaid
