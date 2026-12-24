@@ -65,6 +65,15 @@ The original single-agent `while`-loop prototype is preserved under the [`v0.1.0
 | Batch inspection | Blind `press_back` on every ID | Screen-change check before swipe/back + return-to-list verification |
 | Memory | Raw dict with duplicate/step bugs | Composite `norm_name + price` upsert, bidirectional `noprice` dedup, preserved `step_found`, explicit `Price:` line |
 
+### Visual Grounding Improvement (Set-of-Marks)
+
+<p align="center">
+  <img src="assets/som_before_after.jpg" alt="Set-of-Marks Before vs After" width="760">
+</p>
+
+- **Before (`56` boxes):** opaque green squares placed dead-center covered text, prices, buttons, and icons, while `focusable="true"` pulled in non-clickable container noise.
+- **After (`43` boxes):** outlined bounds with bold corner ID badges placed above the top-left edge, non-clickable `focusable`-only containers filtered out, and empty duplicate wrappers hidden — keeping every label and price legible for the VLM.
+
 ---
 
 ## Repository Structure
