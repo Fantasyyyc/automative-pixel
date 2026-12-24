@@ -1,5 +1,7 @@
 # Automative Pixel
 
+**[English](README.md) | [Русский](README_RU.md)**
+
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C.svg)](https://github.com/langchain-ai/langgraph)
 [![Grounding: Set--of--Marks](https://img.shields.io/badge/Grounding-Set--of--Marks-purple.svg)]()
