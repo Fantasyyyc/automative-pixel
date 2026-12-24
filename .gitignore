@@ -8,3 +8,5 @@ __pycache__/
 .vscode/
 .idea/
 *.log
+.langgraph_api/
+graph_comfy_view.html
