@@ -189,6 +189,101 @@ class AndroidDevice:
         _, b64_marked = self.screenshot_pair(elements)
         return b64_marked
 
+    @staticmethod
+    def _draw_som_marks(img: Image.Image, elements: list[dict[str, Any]]) -> Image.Image:
+        """Render bold outlined bounds and legible corner ID badges without hiding labels."""
+        try:
+            font = ImageFont.truetype("arialbd.ttf", MARK_FONT_SIZE)
+        except OSError:
+            try:
+                font = ImageFont.truetype("arial.ttf", MARK_FONT_SIZE)
+            except OSError:
+                font = ImageFont.load_default()
+
+        base = img.convert("RGBA")
+        overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        rw, rh = base.size
+
+        # Single high-contrast color so overlapping/adjacent outlines stay calm and legible
+        outline_rgba = (255, 214, 0, 215)
+        badge_fill = (255, 214, 0, 240)
+        badge_border = (0, 0, 0, 240)
+        text_fill = (0, 0, 0, 255)
+        placed_badges: list[tuple[int, int, int, int]] = []
+
+        def _overlaps(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool:
+            return not (a[2] <= b[0] or a[0] >= b[2] or a[3] <= b[1] or a[1] >= b[3])
+
+        # Skip drawing empty wrapper boxes when another clickable node has almost identical bounds
+        clickable_els = [el for el in elements if el.get("clickable")]
+        labeled_bounds = [
+            el["bounds"]
+            for el in clickable_els
+            if el.get("bounds") and (el.get("text") or el.get("desc"))
+        ]
+
+        def _is_redundant_wrapper(el: dict[str, Any]) -> bool:
+            b = el.get("bounds")
+            if not b or el.get("text") or el.get("desc"):
+                return False
+            return any(
+                abs(b[0] - lb[0]) < 0.01
+                and abs(b[1] - lb[1]) < 0.01
+                and abs(b[2] - lb[2]) < 0.01
+                and abs(b[3] - lb[3]) < 0.01
+                for lb in labeled_bounds
+            )
+
+        for el in clickable_els:
+            if _is_redundant_wrapper(el):
+                continue
+
+            bounds = el.get("bounds")
+            if bounds and len(bounds) == 4:
+                bx1 = int(bounds[0] * rw)
+                by1 = int(bounds[1] * rh)
+                bx2 = int(bounds[2] * rw)
+                by2 = int(bounds[3] * rh)
+                # Skip drawing outer edge on full-screen wrappers to reduce box clutter
+                if not ((bounds[2] - bounds[0]) > 0.92 and (bounds[3] - bounds[1]) > 0.70):
+                    draw.rectangle([bx1, by1, bx2, by2], outline=outline_rgba, width=2)
+                lx, ly = bx1, by1
+            else:
+                lx = int(el["cx"] * rw)
+                ly = int(el["cy"] * rh)
+
+            label = str(el["id"])
+            bbox = draw.textbbox((0, 0), label, font=font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+            bw, bh = tw + 6, th + 4
+
+            # Place badge above top-left edge so leading digits (e.g. prices) stay visible
+            if bounds and len(bounds) == 4 and ly >= bh:
+                ly = ly - bh
+
+            lx = max(0, min(lx, rw - bw))
+            ly = max(0, min(ly, rh - bh))
+            rect = (lx, ly, lx + bw, ly + bh)
+
+            # Nudge badge so colliding labels never overlap each other
+            for _ in range(10):
+                hit = next((p for p in placed_badges if _overlaps(rect, p)), None)
+                if hit is None:
+                    break
+                if hit[2] + 2 + bw <= rw:
+                    lx = hit[2] + 2
+                else:
+                    lx = max(0, min(bx1 if bounds else lx, rw - bw))
+                    ly = min(rh - bh, hit[3] + 2)
+                rect = (lx, ly, lx + bw, ly + bh)
+
+            placed_badges.append(rect)
+            draw.rectangle(rect, fill=badge_fill, outline=badge_border, width=1)
+            draw.text((lx + 3 - bbox[0], ly + 2 - bbox[1]), label, fill=text_fill, font=font)
+
+        return Image.alpha_composite(base, overlay).convert("RGB")
+
     def screenshot_pair(self, elements: list[dict[str, Any]]) -> tuple[str, str]:
         """Capture one screenshot and return (b64_raw, b64_marked) base64 JPEGs."""
         img = self.device.screenshot()
@@ -200,23 +295,9 @@ class AndroidDevice:
         img.save(raw_buf, format="JPEG", quality=SCREENSHOT_JPEG_QUALITY)
         b64_raw = base64.b64encode(raw_buf.getvalue()).decode("utf-8")
 
-        draw = ImageDraw.Draw(img)
-        try:
-            font = ImageFont.truetype("arial.ttf", MARK_FONT_SIZE)
-        except OSError:
-            font = ImageFont.load_default()
-
-        rw, rh = img.size
-        for el in elements:
-            # Draw labels only for clickable elements to keep image legible
-            if not el.get("clickable"):
-                continue
-            cx, cy = el["cx"] * rw, el["cy"] * rh
-            draw.rectangle([cx - 14, cy - 12, cx + 14, cy + 12], fill="green")
-            draw.text((cx - 10, cy - 10), str(el["id"]), fill="white", font=font)
-
+        marked_img = self._draw_som_marks(img, elements)
         marked_buf = io.BytesIO()
-        img.save(marked_buf, format="JPEG", quality=SCREENSHOT_JPEG_QUALITY)
+        marked_img.save(marked_buf, format="JPEG", quality=SCREENSHOT_JPEG_QUALITY)
         b64_marked = base64.b64encode(marked_buf.getvalue()).decode("utf-8")
         return b64_raw, b64_marked
 
@@ -343,7 +424,7 @@ class AndroidDevice:
             is_clickable = (
                 el.attrib.get("clickable") == "true"
                 or "Button" in class_name
-                or el.attrib.get("focusable") == "true"
+                or ("EditText" in class_name and el.attrib.get("focusable") == "true")
             )
 
             if not (text or desc or is_clickable):
@@ -355,7 +436,19 @@ class AndroidDevice:
             if norm_el and norm_el in failed_targets:
                 status = "AVOID_TRAP"
 
-            node: dict[str, Any] = {"id": uid, "cx": cx, "cy": cy, "clickable": is_clickable, "status": status}
+            node: dict[str, Any] = {
+                "id": uid,
+                "cx": cx,
+                "cy": cy,
+                "bounds": (
+                    round(x1 / self.sw, 4),
+                    round(y1 / self.sh, 4),
+                    round(x2 / self.sw, 4),
+                    round(y2 / self.sh, 4),
+                ),
+                "clickable": is_clickable,
+                "status": status,
+            }
             if text:
                 node["text"] = text
             if desc:
