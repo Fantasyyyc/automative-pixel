@@ -10,3 +10,4 @@ __pycache__/
 *.log
 .langgraph_api/
 graph_comfy_view.html
+.pytest_cache/
