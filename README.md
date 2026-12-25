@@ -161,10 +161,10 @@ Choose **USB** or **Wi-Fi (mDNS auto-discovery + pairing)**, then choose **CLI (
 
 ## Roadmap
 
-- **`v0.3.0` — Conversational Supervisor & Backend:**
+- **`v0.3.0` — Conversational Supervisor, FastAPI & PostgreSQL (SQL):**
   - Two-layer architecture: chat orchestrator (`Supervisor`) on top of the Android execution graph
   - Async graph (`AsyncOpenAI`, `BaseDevice` abstraction)
-  - FastAPI service with persistent session state and user memory/preferences (replacing in-memory `InMemorySaver`)
+  - **FastAPI** backend (`POST /tasks`, `/resume`, status streaming) + **PostgreSQL (SQL)** persistence (`AsyncPostgresSaver` for LangGraph checkpoints, relational tables for sessions, user limits, and free-form preferences replacing `InMemorySaver`)
 - **`v0.4.0` — Optional L2 Guardrail & Benchmarks:**
   - Lightweight multilingual semantic guardrail check on top of L1
   - Reproducible task benchmarks comparing reasoning modes on accuracy, latency, and token cost
